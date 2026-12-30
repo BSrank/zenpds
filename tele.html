@@ -133,7 +133,12 @@
       <div class="toolbar-title">Поръчки</div>
       <button class="btn-ghost" onclick="loadOrders()">↻ Обнови</button>
     </div>
-    <div id="ordersList"><p class="loading-note">Зареждане...</p></div>
+    <div style="position:relative;margin-bottom:10px;">
+        <input type="search" id="orderSearch" placeholder="🔍 Търси по име, телефон, имейл, град..." oninput="applyOrderSearch()" autocomplete="off" style="width:100%;padding:10px 11px;padding-right:38px;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;font-family:'Inter',sans-serif;font-size:0.85rem;outline:none;-webkit-appearance:none;" />
+        <button type="button" id="orderSearchClear" onclick="clearOrderSearch()" aria-label="Изчисти" style="display:none;position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);font-size:1.1rem;cursor:pointer;padding:6px 8px;">✕</button>
+      </div>
+      <div id="orderSearchInfo" style="font-size:0.72rem;color:var(--muted);margin:-4px 0 10px;"></div>
+      <div id="ordersList"><p class="loading-note">Зареждане...</p></div>
   </div>
 
   <div class="tab-panel" id="tab-reviews">
@@ -253,25 +258,77 @@
   }
 
   function statusClass(status) {
-    if (status === 'Отказана') return 'status-cancelled';
+    if (status === 'Отказана' || status === 'Подаден сигнал') return 'status-cancelled';
     if (status === 'Без отговор') return 'status-noresponse';
     if (status === 'Нова' || !status) return 'status-new';
     return 'status-other';
   }
 
+
+  // ─── ТЪРСЕНЕ В ПОРЪЧКИТЕ ───
+  // Търси по име, телефон, имейл, град и офис, докато пишеш. Няколко думи =
+  // всички трябва да съвпадат (напр. "иван софия"). Телефонът се сравнява само
+  // по цифри и без значение дали е 0888..., +359888... или 00359888....
+  var allOrders_ = [];
+  function normPhone_(s) {
+    var d = String(s || '').replace(/\D/g, '');
+    if (d.indexOf('00359') === 0) d = '0' + d.slice(5);
+    else if (d.indexOf('359') === 0) d = '0' + d.slice(3);
+    return d;
+  }
+  function orderMatches_(o, query) {
+    var tokens = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return true;
+    var text = [o.name, o.email, o.city, o.office, o.id].join(' ').toLowerCase();
+    var phone = normPhone_(o.phone);
+    return tokens.every(function (tk) {
+      if (text.indexOf(tk) !== -1) return true;
+      if (/^[\d+\-()]+$/.test(tk)) {
+        var d = normPhone_(tk);
+        return d.length >= 2 && phone.indexOf(d) !== -1;
+      }
+      return false;
+    });
+  }
   function renderOrders(orders) {
+    allOrders_ = orders || [];
+    applyOrderSearch();
+  }
+  function applyOrderSearch() {
+    var input = document.getElementById('orderSearch');
+    var q = input ? input.value.trim() : '';
+    var info = document.getElementById('orderSearchInfo');
+    var clearBtn = document.getElementById('orderSearchClear');
+    if (clearBtn) clearBtn.style.display = q ? 'block' : 'none';
+    var list = q ? allOrders_.filter(function (o) { return orderMatches_(o, q); }) : allOrders_;
+    if (info) info.textContent = q ? ('Намерени: ' + list.length + ' от ' + allOrders_.length) : '';
+    if (q && !list.length) {
+      document.getElementById('ordersList').innerHTML = '<p class="empty-note">Няма намерени поръчки.</p>';
+      return;
+    }
+    renderOrdersList_(list);
+  }
+  function clearOrderSearch() {
+    var input = document.getElementById('orderSearch');
+    if (input) { input.value = ''; input.focus(); }
+    applyOrderSearch();
+  }
+
+  function renderOrdersList_(orders) {
     var list = document.getElementById('ordersList');
     if (!orders.length) { list.innerHTML = '<p class="empty-note">Няма поръчки.</p>'; return; }
     list.innerHTML = orders.slice().reverse().map(function(o) {
       var orderId = o.id || (o.date + o.phone);
       var status = o.status || 'Нова';
-      var isClosed = status === 'Отказана' || status === 'Без отговор';
+      var isReported = status === 'Подаден сигнал';
+      var isClosed = status === 'Отказана' || status === 'Без отговор' || isReported;
       var actions = '<div class="btn-row">';
       if (!isClosed) {
         actions += '<button class="small-btn danger" onclick="cancelOrder(\'' + orderId + '\',\'' + esc(o.name) + '\')">Откажи</button>';
         actions += '<button class="small-btn" onclick="silentCancelOrder(\'' + orderId + '\',\'' + esc(o.name) + '\')">☎ Без отговор</button>';
+        actions += '<button class="small-btn danger" onclick="reportNotPickedUp(\'' + orderId + '\',\'' + esc(o.name) + '\')">🚩 Не е взета</button>';
       }
-      if (o.email && !o.reviewLeft) {
+      if (o.email && !o.reviewLeft && !isReported) {
         actions += '<button class="small-btn accent" onclick="inviteReview(\'' + orderId + '\',\'' + esc(o.email) + '\',\'' + esc(o.name) + '\')">' + (o.reviewInvited ? '✓ Поканен' : '✉ Покани') + '</button>';
       }
       actions += '<button class="small-btn danger" onclick="deleteOrderConfirm(\'' + orderId + '\',\'' + esc(o.name) + '\')">🗑</button>';
@@ -347,6 +404,17 @@
     var r = await postAction({ action: 'silentCancelOrder', orderId: orderId });
     toast(r.ok ? 'Маркирано.' : (r.message || 'Грешка'), r.ok ? 'success' : 'error');
     if (r.ok) loadOrders();
+  }
+
+  async function reportNotPickedUp(orderId, name) {
+    if (!confirm('Да подам ли сигнал в nekorekten.com за "' + name + '"?\n\n' +
+      'Ще се публикува готов текст: клиентът потвърди поръчката по телефон, пратката е изпратена, '+
+      'но не е взета от офиса в срока за престой, въпреки направено напомняне.\n\n' +
+      'Подавай само ако пратката наистина не е взета. Това действие е публично и не се връща от тук.')) return;
+    toast('Подаване на сигнала...', 'success');
+    var r = await postAction({ action: 'reportNekorekten', orderId: orderId });
+    toast(r && r.ok ? 'Сигналът е подаден в nekorekten.com.' : ((r && r.message) || 'Грешка'), r && r.ok ? 'success' : 'error');
+    if (r && r.ok) loadOrders();
   }
 
   async function deleteOrderConfirm(orderId, name) {
