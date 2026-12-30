@@ -141,6 +141,7 @@
     <h1>Zen<span>Airpods</span></h1>
     <p>Административен панел</p>
     <input type="password" id="passwordInput" placeholder="Парола" onkeydown="if(event.key==='Enter')login();" />
+    <input type="password" id="adminKeyInput" placeholder="Админ ключ (ADMIN_KEY)" autocomplete="current-password" onkeydown="if(event.key==='Enter')login();" />
     <input type="text" id="tokenInput" placeholder="GitHub Personal Access Token (ghp_...)" onkeydown="if(event.key==='Enter')login();" />
     <input type="text" id="repoInput" placeholder="GitHub repo (owner/repo)" value="BSrank/zenpds" onkeydown="if(event.key==='Enter')login();" />
     <button class="login-btn" onclick="login()">Влез</button>
@@ -197,7 +198,12 @@
       </div>
       <p class="loading-note" id="ordersLoading">Зареждане...</p>
       <div id="ordersTableWrap" style="display:none;">
-        <div id="ordersBody"></div>
+        <div style="position:relative;margin-bottom:1rem;">
+        <input type="search" id="orderSearch" placeholder="🔍 Търси по име, телефон, имейл, град..." oninput="applyOrderSearch()" autocomplete="off" style="width:100%;padding:10px 12px;padding-right:38px;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;font-family:'Inter',sans-serif;font-size:0.85rem;outline:none;-webkit-appearance:none;" />
+        <button type="button" id="orderSearchClear" onclick="clearOrderSearch()" aria-label="Изчисти" style="display:none;position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);font-size:1.1rem;cursor:pointer;padding:6px 8px;">✕</button>
+      </div>
+      <div id="orderSearchInfo" style="font-size:0.72rem;color:var(--muted);margin:-4px 0 10px;"></div>
+      <div id="ordersBody"></div>
       </div>
     </div>
 
@@ -365,6 +371,7 @@
     var pw = document.getElementById('passwordInput').value;
     var token = document.getElementById('tokenInput').value.trim();
     var repo = document.getElementById('repoInput').value.trim();
+    var adminKey = (document.getElementById('adminKeyInput').value || '').trim();
     var btn = document.querySelector('.login-btn');
     btn.textContent = 'Проверка...'; btn.disabled = true;
     var hash = await hashPassword(pw);
@@ -373,6 +380,7 @@
       sessionStorage.setItem('zen_session', '1');
       sessionStorage.setItem('zen_token', token);
       sessionStorage.setItem('zen_repo', repo);
+      try { if (adminKey) sessionStorage.setItem('zen_adminkey', adminKey); else sessionStorage.removeItem('zen_adminkey'); } catch (e) {}
       GITHUB_TOKEN = token;
       GITHUB_REPO = repo;
       document.getElementById('loginScreen').style.display = 'none';
@@ -387,7 +395,7 @@
     btn.textContent = 'Влез'; btn.disabled = false;
   }
 
-  function logout() { sessionStorage.removeItem('zen_session'); sessionStorage.removeItem('zen_token'); sessionStorage.removeItem('zen_repo'); location.reload(); }
+  function logout() { sessionStorage.removeItem('zen_session'); sessionStorage.removeItem('zen_token'); sessionStorage.removeItem('zen_repo'); sessionStorage.removeItem('zen_adminkey'); location.reload(); }
 
   if (sessionStorage.getItem('zen_session') && sessionStorage.getItem('zen_token')) {
     GITHUB_TOKEN = sessionStorage.getItem('zen_token');
@@ -1254,13 +1262,65 @@
   }
 
   function statusClass(status) {
-    if (status === 'Отказана') return 'status-cancelled';
+    if (status === 'Отказана' || status === 'Подаден сигнал') return 'status-cancelled';
     if (status === 'Без отговор') return 'status-noresponse';
     if (status === 'Нова' || !status) return 'status-new';
     return 'status-other';
   }
 
+
+  // ─── ТЪРСЕНЕ В ПОРЪЧКИТЕ ───
+  // Търси по име, телефон, имейл, град и офис, докато пишеш. Няколко думи =
+  // всички трябва да съвпадат (напр. "иван софия"). Телефонът се сравнява само
+  // по цифри и без значение дали е 0888..., +359888... или 00359888....
+  var allOrders_ = [];
+  function normPhone_(s) {
+    var d = String(s || '').replace(/\D/g, '');
+    if (d.indexOf('00359') === 0) d = '0' + d.slice(5);
+    else if (d.indexOf('359') === 0) d = '0' + d.slice(3);
+    return d;
+  }
+  function orderMatches_(o, query) {
+    var tokens = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return true;
+    var text = [o.name, o.email, o.city, o.office, o.id].join(' ').toLowerCase();
+    var phone = normPhone_(o.phone);
+    return tokens.every(function (tk) {
+      if (text.indexOf(tk) !== -1) return true;
+      if (/^[\d+\-()]+$/.test(tk)) {
+        var d = normPhone_(tk);
+        return d.length >= 2 && phone.indexOf(d) !== -1;
+      }
+      return false;
+    });
+  }
   function renderOrders(orders) {
+    allOrders_ = orders || [];
+    applyOrderSearch();
+  }
+  function applyOrderSearch() {
+    var input = document.getElementById('orderSearch');
+    var q = input ? input.value.trim() : '';
+    var info = document.getElementById('orderSearchInfo');
+    var clearBtn = document.getElementById('orderSearchClear');
+    if (clearBtn) clearBtn.style.display = q ? 'block' : 'none';
+    var list = q ? allOrders_.filter(function (o) { return orderMatches_(o, q); }) : allOrders_;
+    if (info) info.textContent = q ? ('Намерени: ' + list.length + ' от ' + allOrders_.length) : '';
+    if (q && !list.length) {
+      document.getElementById('ordersLoading').style.display = 'none';
+      document.getElementById('ordersTableWrap').style.display = 'block';
+      document.getElementById('ordersBody').innerHTML = '<p class="empty-note">Няма намерени поръчки.</p>';
+      return;
+    }
+    renderOrdersList_(list);
+  }
+  function clearOrderSearch() {
+    var input = document.getElementById('orderSearch');
+    if (input) { input.value = ''; input.focus(); }
+    applyOrderSearch();
+  }
+
+  function renderOrdersList_(orders) {
     document.getElementById('ordersLoading').style.display = 'none';
     document.getElementById('ordersTableWrap').style.display = 'block';
     var body = document.getElementById('ordersBody');
@@ -1273,14 +1333,16 @@
       var status = o.status || 'Нова';
       var isCancelled = status === 'Отказана';
       var isNoResponse = status === 'Без отговор';
-      var isClosed = isCancelled || isNoResponse;
+      var isReported = status === 'Подаден сигнал';
+      var isClosed = isCancelled || isNoResponse || isReported;
 
       var actions = '<div class="order-btn-row">';
       if (!isClosed) {
         actions += '<button class="small-btn danger" style="border-color:var(--danger);color:var(--danger);" onclick="adminCancelOrder(\'' + orderId + '\',\'' + esc(o.name) + '\')">Откажи</button>';
         actions += '<button class="small-btn" onclick="adminSilentCancelOrder(\'' + orderId + '\',\'' + esc(o.name) + '\')" title="Само за теб - клиентът НЕ получава известие, имейлът му се трие">☎ Без отговор</button>';
+        actions += '<button class="small-btn danger" style="border-color:var(--danger);color:var(--danger);" onclick="adminReportNotPickedUp(\'' + orderId + '\',\'' + esc(o.name) + '\')" title="Подава сигнал в nekorekten.com - пратката не е взета">🚩 Не е взета</button>';
       }
-      if (o.email && !o.reviewLeft) {
+      if (o.email && !o.reviewLeft && !isReported) {
         var invited = o.reviewInvited;
         actions += '<button id="invite-btn-' + orderId + '" class="small-btn" style="' + (invited ? 'border-color:var(--success);color:var(--success);' : 'border-color:var(--accent2);color:var(--accent2);') + '" onclick="sendReviewInvite(\'' + orderId + '\',\'' + esc(o.email) + '\',\'' + esc(o.name) + '\')">' + (invited ? '✓ Поканен' : '✉ Покани') + '</button>';
       }
@@ -1373,6 +1435,41 @@
         loadOrders();
       } else {
         toast((result && result.message) ? result.message : 'Грешка', 'error');
+      }
+    } catch (e) { toast('Грешка при връзка със сървъра', 'error'); }
+  }
+
+  // Подаване на сигнал в nekorekten.com. Сървърът изисква ADMIN_KEY (Script
+  // Properties) за това действие - иска се веднъж на сесия и се пази само в
+  // sessionStorage (изчезва със затваряне на таба).
+  async function adminReportNotPickedUp(orderId, clientName) {
+    var name = clientName;
+    if (!confirm('Да подам ли сигнал в nekorekten.com за "' + name + '"?\n\n' +
+      'Ще се публикува готов текст: клиентът потвърди поръчката по телефон, пратката е изпратена, '+
+      'но не е взета от офиса в срока за престой, въпреки направено напомняне.\n\n' +
+      'Подавай само ако пратката наистина не е взета. Това действие е публично и не се връща от тук.')) return;
+    var key = '';
+    try { key = sessionStorage.getItem('zen_adminkey') || ''; } catch (e) {}
+    if (!key) {
+      key = (prompt('Админ ключ (ADMIN_KEY от Script Properties) - нужен само за подаване на сигнал:') || '').trim();
+      if (!key) return;
+    }
+    toast('Подаване на сигнала...', 'success');
+    try {
+      const res = await fetch(SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'reportNekorekten', orderId: orderId, adminKey: key })
+      });
+      const result = await res.json();
+      if (result && result.ok) {
+        try { sessionStorage.setItem('zen_adminkey', key); } catch (e) {}
+        toast('Сигналът е подаден в nekorekten.com.', 'success');
+        ordersLoaded = false;
+        loadOrders();
+      } else {
+        if (result && /Unauthorized/i.test(result.message || '')) { try { sessionStorage.removeItem('zen_adminkey'); } catch (e) {} }
+        toast((result && result.message) ? result.message : 'Грешка при подаване на сигнала', 'error');
       }
     } catch (e) { toast('Грешка при връзка със сървъра', 'error'); }
   }
