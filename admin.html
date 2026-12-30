@@ -2,6 +2,7 @@
 <html lang="bg">
 <head>
   <meta charset="UTF-8" />
+  <meta name="robots" content="noindex, nofollow" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Admin — ZenAirpods</title>
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -142,8 +143,8 @@
     <p>Административен панел</p>
     <input type="password" id="passwordInput" placeholder="Парола" onkeydown="if(event.key==='Enter')login();" />
     <input type="password" id="adminKeyInput" placeholder="Админ ключ (ADMIN_KEY)" autocomplete="current-password" onkeydown="if(event.key==='Enter')login();" />
-    <input type="text" id="tokenInput" placeholder="GitHub Personal Access Token (ghp_...)" onkeydown="if(event.key==='Enter')login();" />
-    <input type="text" id="repoInput" placeholder="GitHub repo (owner/repo)" value="BSrank/zenpds" onkeydown="if(event.key==='Enter')login();" />
+    <input type="text" id="tokenInput" placeholder="Personal Access Token (ghp_...)" onkeydown="if(event.key==='Enter')login();" />
+    <input type="text" id="repoInput" placeholder="Репо" autocomplete="off" onkeydown="if(event.key==='Enter')login();" />
     <button class="login-btn" onclick="login()">Влез</button>
     <p class="login-error" id="loginError"></p>
   </div>
@@ -349,7 +350,7 @@
 
 <script>
   // ─── CONFIG ───
-  var GITHUB_REPO = sessionStorage.getItem('zen_repo') || 'BSrank/zenpds';
+  var GITHUB_REPO = sessionStorage.getItem('zen_repo') || '';
   const PRODUCTS_FILE = 'products.json';
   const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzKj9ttuvCMJFF3DJuPBry15BuiLkWzLku2NwDDbtZS7oZ5jgHtQp1jl2d9bertHYYn/exec';
   // SHA-256 хеш на паролата - самата парола никъде не стои в чист текст в кода.
@@ -359,7 +360,10 @@
   var GITHUB_TOKEN = sessionStorage.getItem('zen_token') || '';
 
   var repoInputEl = document.getElementById('repoInput');
-  if (repoInputEl && GITHUB_REPO) repoInputEl.value = GITHUB_REPO;
+  // Репото не е вписано в кода. Помни се само в този браузър (localStorage), за да не го пишеш всеки път.
+  var savedRepo_ = '';
+  try { savedRepo_ = localStorage.getItem('zen_repo_saved') || ''; } catch (e) {}
+  if (repoInputEl) repoInputEl.value = GITHUB_REPO || savedRepo_;
 
   // ─── AUTH ───
   async function hashPassword(pw) {
@@ -380,6 +384,7 @@
       sessionStorage.setItem('zen_session', '1');
       sessionStorage.setItem('zen_token', token);
       sessionStorage.setItem('zen_repo', repo);
+      try { localStorage.setItem('zen_repo_saved', repo); } catch (e) {}
       try { if (adminKey) sessionStorage.setItem('zen_adminkey', adminKey); else sessionStorage.removeItem('zen_adminkey'); } catch (e) {}
       GITHUB_TOKEN = token;
       GITHUB_REPO = repo;
@@ -388,7 +393,7 @@
       document.getElementById('loginError').style.display = 'none';
       loadData();
     } else {
-      document.getElementById('loginError').textContent = !repoValid ? 'Въведи repo във формат owner/repo (напр. BSrank/zenpds).' : (!token.startsWith('ghp_') ? 'Невалиден GitHub Token.' : 'Грешна парола.');
+      document.getElementById('loginError').textContent = !repoValid ? 'Въведи репото във формат собственик/име.' : (!token.startsWith('ghp_') ? 'Невалиден GitHub Token.' : 'Грешна парола.');
       document.getElementById('loginError').style.display = 'block';
       document.getElementById('passwordInput').value = '';
     }
