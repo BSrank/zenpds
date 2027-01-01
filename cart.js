@@ -661,6 +661,7 @@ function setupEventListeners() {
     const courierSelect = document.getElementById('courier');
     if (courierSelect) courierSelect.addEventListener('change', updateOfficeLabel);
     updateOfficeLabel();
+    injectTermsNotice();
 
     // Add to cart buttons (динамично създадени - делегираме на document, за да
     // работят и когато карите се пре-рендират след зареждане на products.json)
@@ -1001,6 +1002,27 @@ function updateOfficeLabel() {
     officeInput.placeholder = 'Напр: Econt Младост 3, Ал. Малинов';
 }
 
+// ==================== ОБЩИ УСЛОВИЯ (съгласие чрез натискане на бутона) ====================
+// Под бутона "Изпрати поръчка" се показва ясен текст с линк към Общите условия.
+// Натискането на бутона = приемане. Не добавя отметка и не забавя поръчката.
+// При промяна на текста/условията смени TERMS_VERSION - версията се записва
+// във всяка поръчка (таблица + имейли), за да се знае кой текст е бил приет.
+const TERMS_VERSION = '2027-01';
+const TERMS_URL = 'terms-of-service-условия.html';
+const TERMS_BUTTON_LABEL = 'Изпрати поръчка';
+
+function injectTermsNotice() {
+    document.querySelectorAll('.checkout-form .submit-btn').forEach(function (btn) {
+        if (!btn.parentNode || btn.parentNode.querySelector('.terms-notice')) return;
+        const p = document.createElement('p');
+        p.className = 'terms-notice';
+        p.style.cssText = 'font-size:12px;line-height:1.5;color:var(--text-light);margin:0 0 10px;text-align:center;';
+        p.innerHTML = 'С натискането на „' + TERMS_BUTTON_LABEL + '“ потвърждавам, че съм прочел и приемам ' +
+            '<a href="' + TERMS_URL + '" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Общите условия</a>.';
+        btn.parentNode.insertBefore(p, btn);
+    });
+}
+
 // ==================== HANDLE CHECKOUT SUBMISSION ====================
 async function handleCheckout(e) {
     e.preventDefault();
@@ -1037,7 +1059,11 @@ async function handleCheckout(e) {
         office: office,
         products: orderItems.trim(),
         subtotalEur: subtotal.toFixed(2),
-        promoCode: appliedPromo ? appliedPromo.code : ''
+        promoCode: appliedPromo ? appliedPromo.code : '',
+        // Съгласие с Общите условия (с натискане на бутона) - сървърът записва
+        // точния момент и версията; клиентът праща само версията на показания текст.
+        termsAccepted: true,
+        termsVersion: TERMS_VERSION
     };
 
     const submitBtn = form.querySelector('.submit-btn');
@@ -1074,7 +1100,7 @@ async function handleCheckout(e) {
         alert('Възникна грешка при изпращането. Моля опитайте отново или се свържете с нас на 0876 127 997.');
     } finally {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Изпрати поръчка';
+        submitBtn.textContent = TERMS_BUTTON_LABEL;
     }
 }
 
